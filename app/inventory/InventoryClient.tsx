@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import BarcodeScanner from "@/components/BarcodeScanner";
+import { compressImageForUpload } from "@/lib/compress-image";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- dynamic Supabase joined rows + form state; types would be very large for all the optional joins */
 /* eslint-disable @next/next/no-img-element -- box art and item images are user-uploaded via Supabase Storage (dynamic URLs); next/image would add overhead for 100s of cards in infinite lists without much gain */
@@ -191,7 +192,9 @@ export default function InventoryClient({
   // Bump to force re-fetch on explicit header Refresh or window focus/visibility (cross-device sync)
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB limit for now
+  const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB limit, checked after photos are shrunk
+  // Largest original photo we will try to shrink in the browser (protects phone memory)
+  const MAX_ORIGINAL_IMAGE_SIZE = 50 * 1024 * 1024;
 
   // Tabs + URL handling (must come before per-tab derived values)
   const router = useRouter();
@@ -693,8 +696,15 @@ export default function InventoryClient({
 
       // Handle image upload if a new file was selected (only for kit/part)
       if (selectedImage && (type === "kit" || type === "part")) {
+        // Shrink the photo (max 1600px, JPEG) before uploading. Falls back to the
+        // original file if the browser cannot decode it.
+        const uploadFile = await compressImageForUpload(selectedImage);
+        if (uploadFile.size > MAX_IMAGE_SIZE) {
+          setAddError("Image is too large. Maximum size is 5MB.");
+          return;
+        }
         const imageFormData = new FormData();
-        imageFormData.append("image", selectedImage);
+        imageFormData.append("image", uploadFile);
         imageFormData.append("type", type);
         imageFormData.append("itemId", isEditing ? editingItem.id : "new");
 
@@ -2091,8 +2101,8 @@ export default function InventoryClient({
                     capture="environment"
                     onChange={(e) => {
                       const file = e.target.files?.[0] || null;
-                      if (file && file.size > MAX_IMAGE_SIZE) {
-                        setAddError("Image is too large. Maximum size is 5MB.");
+                      if (file && file.size > MAX_ORIGINAL_IMAGE_SIZE) {
+                        setAddError("Image is too large. Maximum size is 50MB.");
                         e.target.value = ""; // clear the input
                         setSelectedImage(null);
                         return;
@@ -2377,8 +2387,8 @@ export default function InventoryClient({
                     capture="environment"
                     onChange={(e) => {
                       const file = e.target.files?.[0] || null;
-                      if (file && file.size > MAX_IMAGE_SIZE) {
-                        setAddError("Image is too large. Maximum size is 5MB.");
+                      if (file && file.size > MAX_ORIGINAL_IMAGE_SIZE) {
+                        setAddError("Image is too large. Maximum size is 50MB.");
                         e.target.value = ""; // clear the input
                         setSelectedImage(null);
                         return;
